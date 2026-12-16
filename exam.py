@@ -122,8 +122,27 @@ def ensure_stub_file(subject: Subject) -> str:
     return target
 
 
+MODE_BANNER_SUBTITLES = {
+    "standard": "MOCK EXAM ENVIRONMENT",
+    "complete_run": "COMPLETE RUN — ALL EXERCISES (NO TIME LIMIT)",
+    "single": "SINGLE ASSIGNMENT PRACTICE (NO TIME LIMIT)",
+}
+
+MODE_STATUS_LABELS = {
+    "standard": "Standard Exam (4 Levels)",
+    "complete_run": "Complete Run (Untimed)",
+    "single": "Single Assignment (Untimed)",
+}
+
+MODE_WIN_TITLES = {
+    "standard": "EXAM PASSED! — FINAL GRADE: 100 / 100",
+    "complete_run": "COMPLETE RUN PASSED! — FINAL GRADE: 100 / 100",
+    "single": "ASSIGNMENT PASSED! — FINAL GRADE: 100 / 100",
+}
+
+
 def print_banner(mode: str = "standard") -> None:
-    subtitle = "COMPLETE RUN — ALL EXERCISES (NO TIME LIMIT)" if mode == "complete_run" else "MOCK EXAM ENVIRONMENT"
+    subtitle = MODE_BANNER_SUBTITLES.get(mode, MODE_BANNER_SUBTITLES["standard"])
     print(f"{C.CYAN}{C.BOLD}")
     print("  ╔══════════════════════════════════════════════════════════════╗")
     print("  ║             42 SCHOOL — EXAM RANK 04 (PYTHON)                ║")
@@ -137,9 +156,11 @@ def print_subject(subject: Subject, state: Dict[str, Any]) -> None:
     total = get_total_steps(state)
     score = get_score(state)
     rem = remaining_seconds(state)
+    mode = state.get("mode", "standard")
+    is_exercise_mode = mode in ("complete_run", "single")
     time_label = "Time:" if rem is None else "Time Left:"
-    step_label = "Exercise:" if state.get("mode") == "complete_run" else "Level:"
-    rank_info = f" (Rank Level {subject.level})" if state.get("mode") == "complete_run" else ""
+    step_label = "Exercise:" if is_exercise_mode else "Level:"
+    rank_info = f" (Rank Level {subject.level})" if is_exercise_mode else ""
 
     print(f"{C.BOLD}{C.BLUE}────────────────────────────────────────────────────────────────────{C.RESET}")
     print(
@@ -189,11 +210,34 @@ def _init_session(selected: Dict[str, str], mode: str, duration_seconds: Optiona
     if mode == "complete_run":
         print(f"{C.GREEN}Complete Run started!{C.RESET} ({total} exercises, all Rank 04 subjects in order)")
         print(f"{C.DIM}Session ID: {state['session_id']} | Time Limit: Unlimited{C.RESET}\n")
+    elif mode == "single":
+        print(f"{C.GREEN}Single assignment session started!{C.RESET} ({first_subject.name})")
+        print(f"{C.DIM}Session ID: {state['session_id']} | Time Limit: Unlimited{C.RESET}\n")
     else:
         print(f"{C.GREEN}New exam session started!{C.RESET} (4 levels, 1 random subject per level)")
         print(f"{C.DIM}Session ID: {state['session_id']} | Duration: 03h 00m 00s{C.RESET}\n")
     print_subject(first_subject, state)
     return 0
+
+
+def _ordered_subjects() -> list[Subject]:
+    return sorted(SUBJECTS, key=lambda s: (s.level, s.id))
+
+
+def _resolve_subject_choice(raw: str, ordered: list[Subject]) -> Optional[Subject]:
+    choice = raw.strip()
+    if not choice:
+        return None
+    if choice.isdigit():
+        idx = int(choice)
+        if 1 <= idx <= len(ordered):
+            return ordered[idx - 1]
+        return None
+    lowered = choice.lower()
+    for subj in ordered:
+        if subj.name.lower() == lowered or subj.file.lower() == lowered:
+            return subj
+    return None
 
 
 def cmd_start_exam() -> int:
@@ -206,25 +250,61 @@ def cmd_start_exam() -> int:
 
 
 def cmd_complete_run() -> int:
-    ordered = sorted(SUBJECTS, key=lambda s: (s.level, s.id))
+    ordered = _ordered_subjects()
     selected = {str(idx): subj.name for idx, subj in enumerate(ordered, 1)}
     return _init_session(selected, mode="complete_run", duration_seconds=None)
+
+
+def cmd_choose_specific(choice: Optional[str] = None) -> int:
+    """Start a single-assignment untimed session for a user-chosen subject."""
+    ordered = _ordered_subjects()
+    if choice is not None:
+        subj = _resolve_subject_choice(choice, ordered)
+        if subj is None:
+            print(f"{C.RED}Unknown assignment:{C.RESET} {choice}")
+            print(f"Choose a number from 1-{len(ordered)} or a valid assignment name.")
+            return 1
+        return _init_session({"1": subj.name}, mode="single", duration_seconds=None)
+
+    print(f"\n{C.BOLD}{C.CYAN}Available Rank 04 Assignments:{C.RESET}")
+    for idx, subj in enumerate(ordered, 1):
+        print(
+            f"  {C.YELLOW}[{idx}]{C.RESET} Level {subj.level} | "
+            f"{subj.difficulty.capitalize():<6} | {C.BOLD}{subj.name}{C.RESET}"
+        )
+    print()
+
+    while True:
+        try:
+            raw = input(f"Choose an assignment [1-{len(ordered)}] (or 'q' to cancel): ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nCancelled.")
+            return 1
+        if not raw:
+            continue
+        if raw.lower() in ("q", "quit", "exit", "cancel"):
+            print("Selection cancelled.")
+            return 0
+        subj = _resolve_subject_choice(raw, ordered)
+        if subj is not None:
+            return _init_session({"1": subj.name}, mode="single", duration_seconds=None)
+        print(f"{C.RED}Invalid choice.{C.RESET} Enter a number (1-{len(ordered)}) or an assignment name.")
 
 
 def cmd_grademe() -> int:
     state = load_state()
     if state is None:
-        print(f"{C.RED}No active exam session found.{C.RESET} Run `exam --start_exam` or `exam --complete_run` first.")
+        print(f"{C.RED}No active exam session found.{C.RESET} Run `exam --start_exam`, `exam --complete_run`, or `exam --choose-specific` first.")
         return 1
 
     if state["status"] == "passed":
         print(f"{C.GREEN}{C.BOLD}You have already passed this exam with 100/100!{C.RESET}")
-        print("Run `exam --start_exam` or `exam --complete_run` to start a new session.")
+        print("Run `exam --start_exam`, `exam --complete_run`, or `exam --choose-specific` to start a new session.")
         return 0
 
     if state["status"] == "failed":
         print(f"{C.RED}{C.BOLD}This exam session has already ended.{C.RESET}")
-        print("Run `exam --start_exam` or `exam --complete_run` to start a new session.")
+        print("Run `exam --start_exam`, `exam --complete_run`, or `exam --choose-specific` to start a new session.")
         return 1
 
     rem = remaining_seconds(state)
@@ -245,7 +325,9 @@ def cmd_grademe() -> int:
     attempt_num = state["attempts"][str(lvl)]
     save_state(state)
 
-    step_tag = f"Exercise {lvl}/{total} (Level {subject.level})" if state.get("mode") == "complete_run" else f"Level {lvl}/{total}"
+    mode = state.get("mode", "standard")
+    is_exercise_mode = mode in ("complete_run", "single")
+    step_tag = f"Exercise {lvl}/{total} (Level {subject.level})" if is_exercise_mode else f"Level {lvl}/{total}"
     print(f"\n{C.CYAN}{C.BOLD}>>> MOULINETTE GRADING — {step_tag}: {subject.name} (Attempt #{attempt_num}){C.RESET}")
     for msg in ("Checking file...", "Compiling & loading module...", "Running test suite..."):
         print(f"  {C.DIM}{msg}{C.RESET}", flush=True)
@@ -277,7 +359,7 @@ def cmd_grademe() -> int:
             state["status"] = "passed"
             save_state(state)
             elapsed_total = int(time.time() - state["started_at"])
-            win_title = "COMPLETE RUN PASSED! — FINAL GRADE: 100 / 100" if state.get("mode") == "complete_run" else "EXAM PASSED! — FINAL GRADE: 100 / 100"
+            win_title = MODE_WIN_TITLES.get(mode, MODE_WIN_TITLES["standard"])
             print(f"{C.GREEN}{C.BOLD}╔══════════════════════════════════════════════════════════════╗{C.RESET}")
             print(f"{C.GREEN}{C.BOLD}║{win_title:^62}║{C.RESET}")
             print(f"{C.GREEN}{C.BOLD}╚══════════════════════════════════════════════════════════════╝{C.RESET}")
@@ -294,7 +376,7 @@ def cmd_grademe() -> int:
             next_subj = get_subject_by_name(state["selected"][str(next_lvl)])
             write_subject_file(next_subj, next_lvl, total)
             ensure_stub_file(next_subj)
-            next_label = f"Exercise {next_lvl}/{total}" if state.get("mode") == "complete_run" else f"Level {next_lvl}/{total}"
+            next_label = f"Exercise {next_lvl}/{total}" if is_exercise_mode else f"Level {next_lvl}/{total}"
             print(f"{C.YELLOW}Advancing to {next_label}...{C.RESET}\n")
             print_subject(next_subj, state)
             return 0
@@ -312,14 +394,14 @@ def cmd_grademe() -> int:
 def cmd_status() -> int:
     state = load_state()
     if state is None:
-        print("No active exam session. Run `exam --start_exam` or `exam --complete_run` to begin.")
+        print("No active exam session. Run `exam --start_exam`, `exam --complete_run`, or `exam --choose-specific` to begin.")
         return 0
 
     total = get_total_steps(state)
     lvl = min(state["current_level"], total)
     score = get_score(state)
     mode = state.get("mode", "standard")
-    mode_label = "Complete Run (Untimed)" if mode == "complete_run" else "Standard Exam (4 Levels)"
+    mode_label = MODE_STATUS_LABELS.get(mode, MODE_STATUS_LABELS["standard"])
 
     print(f"\n{C.BOLD}Exam Session:{C.RESET} {state['session_id']}  |  {C.BOLD}Mode:{C.RESET} {mode_label}  |  {C.BOLD}Status:{C.RESET} {state['status']}")
     print(f"{C.BOLD}Score:{C.RESET} {score}/100  |  {C.BOLD}Time:{C.RESET} {time_display(state)}\n")
@@ -333,7 +415,7 @@ def cmd_status() -> int:
             mark = f"{C.YELLOW}[CURR]{C.RESET}"
         else:
             mark = f"{C.DIM}[LOCK]{C.RESET}"
-        label = f"#{l} (L{subj.level})" if mode == "complete_run" else f"Level {l}"
+        label = f"#{l} (L{subj.level})" if mode in ("complete_run", "single") else f"Level {l}"
         print(f"  {label:<8}: {mark} {s_name:<32} (attempts: {att})")
     if state["status"] == "in_progress":
         curr_subj = get_subject_by_name(state["selected"][str(lvl)])
@@ -345,7 +427,7 @@ def cmd_status() -> int:
 def cmd_subject() -> int:
     state = load_state()
     if state is None or state["status"] != "in_progress":
-        print("No active exam level. Run `exam --start_exam` or `exam --complete_run` to start.")
+        print("No active exam level. Run `exam --start_exam`, `exam --complete_run`, or `exam --choose-specific` to start.")
         return 1
     lvl = state["current_level"]
     subject = get_subject_by_name(state["selected"][str(lvl)])
@@ -371,12 +453,13 @@ def interactive_shell() -> int:
     if state is None:
         print_banner()
         print(f"{C.BOLD}Choose a mode or run a command:{C.RESET}")
-        print("  start_exam    - Standard 4-level exam (1 random per level, 3h timer)")
-        print(f"  complete run  - All {len(SUBJECTS)} Rank 04 exercises in one run (no time limit)\n")
+        print("  start_exam      - Standard 4-level exam (1 random per level, 3h timer)")
+        print(f"  complete run    - All {len(SUBJECTS)} Rank 04 exercises in one run (no time limit)")
+        print("  choose-specific - Pick a single assignment from the list to solve\n")
     else:
         cmd_status()
 
-    print(f"{C.DIM}Type 'help' for commands (start_exam, complete run, grademe, status, subject, finish, exit).{C.RESET}")
+    print(f"{C.DIM}Type 'help' for commands (start_exam, complete run, choose-specific, grademe, status, subject, finish, exit).{C.RESET}")
     while True:
         try:
             raw = input(f"{C.BOLD}examshell>{C.RESET} ").strip()
@@ -398,17 +481,20 @@ def interactive_shell() -> int:
             cmd_start_exam()
         elif cmd in ("complete run", "complete_run", "complete-run"):
             cmd_complete_run()
+        elif cmd in ("choose-specific", "choose_specific", "choose specific"):
+            cmd_choose_specific()
         elif cmd == "finish":
             cmd_finish()
             break
         elif cmd == "help":
-            print("  start_exam    - Reset and start a new 4-level timed exam")
-            print(f"  complete run  - Start an untimed run of all {len(SUBJECTS)} Rank 04 exercises")
-            print("  grademe       - Grade the current submission")
-            print("  subject       - Display current assignment")
-            print("  status        - Show exam progress, score, and time")
-            print("  finish        - End current exam session")
-            print("  exit          - Leave examshell (session stays saved)")
+            print("  start_exam      - Reset and start a new 4-level timed exam")
+            print(f"  complete run    - Start an untimed run of all {len(SUBJECTS)} Rank 04 exercises")
+            print("  choose-specific - Choose one specific assignment for a single-assignment session")
+            print("  grademe         - Grade the current submission")
+            print("  subject         - Display current assignment")
+            print("  status          - Show exam progress, score, and time")
+            print("  finish          - End current exam session")
+            print("  exit            - Leave examshell (session stays saved)")
         else:
             print(f"Unknown command: {raw}. Type 'help' for available commands.")
     return 0
@@ -425,6 +511,11 @@ def main() -> int:
         action="store_true",
         help=f"Start a complete run through all {len(SUBJECTS)} exercises with no time limit",
     )
+    parser.add_argument(
+        "--choose-specific", "--choose_specific", "-choose-specific", "-choose_specific",
+        action="store_true",
+        help="Choose a specific assignment from a list for a single-assignment session",
+    )
     parser.add_argument("--grademe", action="store_true", help="Grade current level submission")
     parser.add_argument("--status", action="store_true", help="Show current exam status")
     parser.add_argument("--subject", action="store_true", help="Show current level subject")
@@ -432,7 +523,7 @@ def main() -> int:
     parser.add_argument(
         "action",
         nargs="*",
-        help="Optional subcommand: start_exam | complete run | complete_run | grademe | status | subject | finish",
+        help="Optional subcommand: start_exam | complete run | complete_run | choose-specific | grademe | status | subject | finish",
     )
 
     args = parser.parse_args()
@@ -442,6 +533,12 @@ def main() -> int:
         return cmd_start_exam()
     if args.complete_run or joined_action == "complete_run":
         return cmd_complete_run()
+    if args.choose_specific:
+        if len(args.action) > 1:
+            parser.error("Expected at most one assignment choice with --choose-specific")
+        return cmd_choose_specific(args.action[0] if args.action else None)
+    if joined_action == "choose_specific":
+        return cmd_choose_specific()
     if args.grademe or joined_action == "grademe":
         return cmd_grademe()
     if args.status or joined_action == "status":

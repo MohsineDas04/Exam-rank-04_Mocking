@@ -6,6 +6,7 @@ An offline, Moulinette-style mock exam environment for **42 School Rank 04 (Pyth
 
 - **Standard Exam Mode (`--start_exam`)**: Picks 1 random subject from each of the 4 levels with a 3-hour timer and 25 points per level (`0` → `100`).
 - **Complete Run Mode (`--complete_run`)**: Runs through all 7 Rank 04 subjects in order with **no time limit**.
+- **Single Assignment Mode (`--choose-specific`)**: Lets you pick a specific assignment from the list and opens a direct single-assignment session with **no time limit**.
 - **Isolated Grader (`grademe`)**: Evaluates your submission in an isolated Python subprocess with a 5-second timeout, checking official examples, edge cases, and performance/large-input cases.
 - **Trace Logs**: Saves detailed Moulinette-style grading logs in `traces/` on every attempt.
 - **Interactive Shell**: Run `exam` with no arguments for an interactive `examshell>` prompt.
@@ -49,6 +50,13 @@ exam --start_exam
 exam --complete_run
 # or:
 exam complete run
+```
+
+### Solve a single specific assignment
+```bash
+exam --choose-specific
+# or pass a number or name directly:
+exam --choose-specific 7
 ```
 
 ### Grade your current exercise
